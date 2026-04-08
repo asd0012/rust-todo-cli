@@ -1,265 +1,127 @@
-use std::fs;
+use clap::{Parser, Subcommand};
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct Todo {
-    id: u32,
-    title: String,
-    done: bool,
-    priority: u8,
+mod todo;
+mod storage;
+
+#[cfg(test)]
+mod tests;
+
+use todo::{
+    print_todos, add_todo, edit_todo, delete_todo, mark_done_many, update_priority,
+    AddTodoResult, EditTodoResult,
+};
+use storage::{load_todos, save_todos};
+
+#[derive(Parser, Debug)]
+#[command(name = "rust-todo-cli")]
+#[command(version, about = "A simple command-line todo app written in Rust.")]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
 }
 
-fn print_todos(todos: &[Todo]) {
-    if todos.is_empty()
-    {
-        println!("No todos yet.");
-        return ;
-    }
-    println!("My Todo List:");
-    for todo in todos{
-        let status = if todo.done {"[x]"} else {"[ ]"};
-        println!("{} {} - {} (priority:{})", status, todo.id, todo.title, todo.priority);
-    }
-
-}
-
-fn print_help()
-{
-    println!("Usage:");
-    println!("  cargo run -- help");
-    println!("  cargo run -- list");
-    println!("  cargo run -- add \"todo title\"");
-    println!("  cargo run -- done <id>");
-    println!("  cargo run -- delete <id>");
-    println!("  cargo run -- priority <id> <priority>");
-}
-
-fn update_priority(todos: &mut Vec<Todo>, id:u32, priority: u8) -> bool
-{
-    for todo in todos
-    {
-        if todo.id == id
-        {
-            todo.priority = priority;
-            return true;
-        }
-    }
-    false
-}
-
-fn get_id_arg(args: &[String], command: &str) -> Option<u32> 
-{
-    if args.len() < 3
-    {
-        println!("Example: cargo run -- {} <id>", command);
-        return None;
-    }
-
-    match args[2].parse()
-    {
-        Ok(num) => Some(num),
-        Err(_) => 
-        {
-            println!("Please enter a valid number.");
-            None
-        }
-    }
-}
-
-fn get_priority_arg(args: &[String]) -> Option<u8>
-{
-    if args.len() != 4
-    {
-        println!("Example: cargo run -- priority <id> <priority>");
-        println!("Priority must be between 1 and 5.");
-        return None;
-    }
-
-   let priority: u8 = match args[3].parse() 
-    {
-        Ok(num) => num,
-        Err(_) => 
-        {
-            println!("Please enter a valid priority number.");
-            return None;
-        }
-    };
-
-   if (1..=5).contains(&priority)
-   {
-        Some(priority)   
-   } else {
-        println!("Priority must be between 1 and 5.");
-        None
-   }
-}
-
-fn add_todo(todos: &mut Vec<Todo>, title:String) {
-    let new_id = todos.iter()
-        .map(|todo| todo.id)
-        .max()
-        .unwrap_or(0) + 1;
-
-    let new_todo = Todo{
-        id: new_id,
-        title,
-        done:false,
-        priority: 1,
-    };
-
-    todos.push(new_todo);
-}
-
-fn delete_todo(todos: &mut Vec<Todo>, id:u32) -> bool
-{
-    if let Some(index) = todos.iter().position(|todo| todo.id == id)
-    {
-        todos.remove(index);
-        true
-    } else{
-        false
-    }
-}
-
-fn mark_done(todos: &mut Vec<Todo>, id:u32) -> bool{
-    for todo in todos
-    {
-        if todo.id == id 
-        {
-            todo.done = true;
-            return true;
-        }
-    }
-    false
-}
-
-fn load_todos() -> Vec<Todo>{
-    let file_content = fs::read_to_string("todos.json");
-
-    match file_content{
-        Ok(content) =>{
-            if content.trim().is_empty(){
-                Vec::new()
-            }
-            else
-            {
-                serde_json::from_str(&content).unwrap_or_else(|_| Vec::new())
-            }
-        }
-        Err(_) => Vec::new(),
-    }
-}
-
-fn save_todos(todos: &Vec<Todo>){
-    let json = serde_json::to_string_pretty(todos).unwrap();
-    fs::write("todos.json", json).unwrap();
+#[derive(Subcommand, Debug)]
+enum Commands {
+    List,
+    Add {
+        title: String,
+    },
+    Edit {
+        id: u32,
+        title: String,
+    },
+    Done {
+        ids: Vec<u32>,
+    },
+    Delete {
+        id: u32,
+    },
+    Priority {
+        id: u32,
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=5))]
+        priority: u8,
+    },
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-
+    let cli = Cli::parse();
     let mut todos = load_todos();
-        
-    if args.len() < 2
-    {
-        print_help();
-        return;
-    }
 
-    match args[1].as_str() {
-        "list" => 
-        {
-            if args.len() != 2 {
-                println!("Usage: cargo run -- list");
-                return;
-            }
-            print_todos(&todos)
-        }
-
-        "add" => {
-            if args.len() < 3{
-                println!("Please provide a title.");
-                println!("Example: cargo run -- add \"buy eggs\"");
-                return;
-            }
-            let title = args[2..].join(" ");
-            add_todo(&mut todos, title);
-            save_todos(&todos);
-            println!("Todo added. \n");
+    match cli.command {
+        Commands::List => {
             print_todos(&todos);
         }
 
-        "done" => {
-            let id = match get_id_arg(&args, "done")
-            {
-                Some(id) => id,
-                None => return,
-            };
-
-            if mark_done(&mut todos, id) 
-            {
-                save_todos(&todos);
-                println!("Todo marked as done. \n");
-                print_todos(&todos);
-            } else {
-                println!("Todo with id {} not found.", id);
+        Commands::Add { title } => {
+            match add_todo(&mut todos, title) {
+                AddTodoResult::Added => {
+                    save_todos(&todos);
+                    println!("Todo added.\n");
+                    print_todos(&todos);
+                }
+                AddTodoResult::Duplicate { existing_id } => {
+                    println!("A similar todo already exists (id: {}).", existing_id);
+                    println!("Use `cargo run -- edit {} \"new title\"` to modify it.", existing_id);
+                }
+                AddTodoResult::EmptyTitle => {
+                    println!("Todo title cannot be empty.");
+                }
             }
         }
 
-        "delete" => {
-            let id = match get_id_arg(&args, "delete")
-            {
-                Some(id) => id,
-                None => return,
-            };
+        Commands::Done { ids } => {
+            let result = mark_done_many(&mut todos, ids);
 
-            if delete_todo(&mut todos, id) 
-            {
+            if !result.updated_ids.is_empty() {
                 save_todos(&todos);
-                println!("Todo deleted. \n");
-                print_todos(&todos);
-            } else {
-                println!("Todo with id {} not found.", id);
+                println!("Marked as done: {:?}.", result.updated_ids);
             }
+
+            if !result.not_found_ids.is_empty() {
+                println!("Not found: {:?}.", result.not_found_ids);
+            }
+
+            println!();
+            print_todos(&todos);
         }
 
-        "help" =>
-        {
-            if args.len() != 2 
-            {
-                println!("Usage: cargo run -- help");
-                return;
+        Commands::Edit { id, title } => {
+            match edit_todo(&mut todos, id, title) {
+                EditTodoResult::Updated => {
+                    save_todos(&todos);
+                    println!("Todo updated.\n");
+                    print_todos(&todos);
+                }
+                EditTodoResult::NotFound => {
+                    println!("Todo with id {} not found.", id);
+                }
+                EditTodoResult::Duplicate { existing_id } => {
+                    println!("Another todo already uses that title (id: {}).", existing_id);
+                }
+                EditTodoResult::EmptyTitle => {
+                    println!("Todo title cannot be empty.");
+                }
             }
-            print_help();
         }
         
-        "priority" =>
-        {
-            let id = match get_id_arg(&args, "priority")
-            {
-                Some(id) => id,
-                None => return,
-            };
-
-            let priority = match get_priority_arg(&args)
-            {
-                Some(priority) => priority,
-                None => return,
-            };
-
-            if update_priority(&mut todos, id, priority)
-            {
+        Commands::Delete { id } => {
+            if delete_todo(&mut todos, id) {
                 save_todos(&todos);
-                println!("Todo priority updated. \n");
+                println!("Todo deleted.\n");
                 print_todos(&todos);
-            } else{
+            } else {
                 println!("Todo with id {} not found.", id);
             }
         }
 
-        _ => 
-        {
-            println!("Unknown command");
-            print_help();
+        Commands::Priority { id, priority } => {
+            if update_priority(&mut todos, id, priority) {
+                save_todos(&todos);
+                println!("Todo priority updated.\n");
+                print_todos(&todos);
+            } else {
+                println!("Todo with id {} not found.", id);
+            }
         }
     }
 }
